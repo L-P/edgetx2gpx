@@ -1,4 +1,4 @@
-module edgetx2gpx
+module github.com/L-P/edgetx2gpx
 
 go 1.26.2
 
