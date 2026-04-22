@@ -57,6 +57,10 @@ func csvToGPX(csvReader *csv.Reader) (*gpx.GPX, error) {
 		return nil, fmt.Errorf("unable to obtain CSV header: %w", err)
 	}
 
+	var refElev float64
+	var refElevSet bool
+	var pastAbsElev bool // we started acquiring relative elevation data
+
 	iDate, iTime, iLatLong, iElev := getCSVIndices(header)
 	var points []*gpx.WptType
 	for {
@@ -88,6 +92,20 @@ func csvToGPX(csvReader *csv.Reader) (*gpx.GPX, error) {
 		elev, err := strconv.ParseFloat(record[iElev], 64)
 		errs = append(errs, err)
 
+		if refElevSet && !pastAbsElev {
+			if elev == refElev {
+				elev = 0
+			} else {
+				pastAbsElev = true
+			}
+		}
+
+		if !refElevSet {
+			refElev = elev
+			refElevSet = true
+			elev = 0
+		}
+
 		if err := errors.Join(errs...); err != nil {
 			return nil, fmt.Errorf("unable to parse entry: %w", err)
 		}
@@ -95,7 +113,7 @@ func csvToGPX(csvReader *csv.Reader) (*gpx.GPX, error) {
 		points = append(points, &gpx.WptType{
 			Lat:  lat,
 			Lon:  long,
-			Ele:  elev,
+			Ele:  elev + refElev,
 			Time: datetime,
 		})
 	}
