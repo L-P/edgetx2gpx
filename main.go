@@ -47,89 +47,56 @@ func innerMain(args []string) error {
 	return nil
 }
 
-// Returns date, time, latlong, elevation, heading, speed.
-func getCSVIndices(header []string) (int, int, int, int, int, int) {
-	return slices.Index(header, "Date"),
-		slices.Index(header, "Time"),
-		slices.Index(header, "GPS"),
-		slices.Index(header, "Alt(m)"),
-		slices.Index(header, "Hdg(°)"),
-		slices.Index(header, "GSpd(kmh)")
+func getCSVIndices(header []string) edgeLogEntryIndices {
+	return edgeLogEntryIndices{
+		date:    slices.Index(header, "Date"),
+		time:    slices.Index(header, "Time"),
+		latLong: slices.Index(header, "GPS"),
+		elev:    slices.Index(header, "Alt(m)"),
+		heading: slices.Index(header, "Hdg(°)"),
+		speed:   slices.Index(header, "GSpd(kmh)"),
+	}
 }
 
 func csvToGPX(csvReader *csv.Reader) (*gpx.GPX, error) {
-	header, err := csvReader.Read()
+	logReader, err := newEdgeLogReader(csvReader)
 	if err != nil {
-		return nil, fmt.Errorf("unable to obtain CSV header: %w", err)
+		return nil, fmt.Errorf("unable to create log reader: %w", err)
 	}
 
 	var refElev float64
-	var refElevSet bool
+	var refElevSet bool  // we obtained the starting absolute elevation
 	var pastAbsElev bool // we started acquiring relative elevation data
 
-	iDate, iTime, iLatLong, iElev, iHeading, iSpeed := getCSVIndices(header)
 	var points []*gpx.WptType
 	for {
-		record, err := csvReader.Read()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-
+		record, err := logReader.Read()
 		if err != nil {
-			return nil, fmt.Errorf("error reading CSV: %w", err)
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			if errors.Is(err, errEmptyRecord) {
+				// Empty telemetry lines happen.
+				continue
+			}
+			return nil, fmt.Errorf("error reading log: %w", err)
 		}
-
-		datetime, err := time.Parse(time.RFC3339Nano, record[iDate]+"T"+record[iTime]+"Z")
-		if err != nil {
-			return nil, fmt.Errorf("unable to parse entry datetime: %w", err)
-		}
-
-		latStr, longStr, ok := strings.Cut(record[iLatLong], " ")
-		if !ok {
-			// Empty telemetry lines happen.
-			continue
-		}
-
-		errs := make([]error, 0, 5)
-		lat, err := strconv.ParseFloat(latStr, 64)
-		errs = append(errs, err)
-		long, err := strconv.ParseFloat(longStr, 64)
-		errs = append(errs, err)
-		elev, err := strconv.ParseFloat(record[iElev], 64)
-		errs = append(errs, err)
-		speed, err := strconv.ParseFloat(record[iSpeed], 64)
-		errs = append(errs, err)
-		heading, err := strconv.ParseFloat(record[iHeading], 64)
-		errs = append(errs, err)
 
 		if refElevSet && !pastAbsElev {
-			if elev == refElev {
-				elev = 0
+			if record.Ele == refElev {
+				record.Ele = 0
 			} else {
 				pastAbsElev = true
 			}
 		}
 
 		if !refElevSet {
-			refElev = elev
+			refElev = record.Ele
 			refElevSet = true
-			elev = 0
+			record.Ele = 0
 		}
 
-		if err := errors.Join(errs...); err != nil {
-			return nil, fmt.Errorf("unable to parse entry: %w", err)
-		}
-
-		points = append(points, &gpx.WptType{
-			Lat:   lat,
-			Lon:   long,
-			Ele:   elev + refElev,
-			Time:  datetime,
-			Speed: speed,
-			Extensions: &gpx.ExtensionsType{
-				XML: fmt.Appendf(nil, `<heading>%.2f</heading>`, heading),
-			},
-		})
+		points = append(points, record)
 	}
 
 	return &gpx.GPX{
@@ -143,6 +110,84 @@ func csvToGPX(csvReader *csv.Reader) (*gpx.GPX, error) {
 					},
 				},
 			},
+		},
+	}, nil
+}
+
+type edgeLogEntryIndices struct {
+	date, time, latLong, elev, heading, speed int
+}
+type edgeLogReader struct {
+	csv *csv.Reader
+
+	indices edgeLogEntryIndices
+}
+
+func newEdgeLogReader(r *csv.Reader) (*edgeLogReader, error) {
+	header, err := r.Read()
+	if err != nil {
+		return nil, fmt.Errorf("unable to obtain CSV header: %w", err)
+	}
+
+	indices := getCSVIndices(header)
+
+	return &edgeLogReader{
+		csv:     r,
+		indices: indices,
+	}, nil
+}
+
+var errEmptyRecord = errors.New("empty log record")
+
+func (r *edgeLogReader) Read() (*gpx.WptType, error) {
+	record, err := r.csv.Read()
+	if err != nil {
+		return nil, err
+	}
+
+	datetime, err := time.Parse(time.RFC3339Nano, record[r.indices.date]+"T"+record[r.indices.time]+"Z")
+	if err != nil {
+		return nil, fmt.Errorf("unable to parse entry datetime: %w", err)
+	}
+
+	latStr, longStr, ok := strings.Cut(record[r.indices.latLong], " ")
+	if !ok {
+		return nil, errEmptyRecord
+	}
+
+	lat, err := strconv.ParseFloat(latStr, 64)
+	if err != nil {
+		return nil, fmt.Errorf("unable to parse latitude: %w", err)
+	}
+
+	long, err := strconv.ParseFloat(longStr, 64)
+	if err != nil {
+		return nil, fmt.Errorf("unable to parse longitude: %w", err)
+	}
+
+	elev, err := strconv.ParseFloat(record[r.indices.elev], 64)
+	if err != nil {
+		return nil, fmt.Errorf("unable to parse elevation: %w", err)
+	}
+
+	speed, err := strconv.ParseFloat(record[r.indices.speed], 64)
+	if err != nil {
+		return nil, fmt.Errorf("unable to parse speed: %w", err)
+	}
+
+	heading, err := strconv.ParseFloat(record[r.indices.heading], 64)
+	if err != nil {
+		return nil, fmt.Errorf("unable to parse heading: %w", err)
+	}
+
+	return &gpx.WptType{
+		Lat:   lat,
+		Lon:   long,
+		Ele:   elev,
+		Time:  datetime,
+		Speed: speed,
+		Extensions: &gpx.ExtensionsType{
+			XML: fmt.Appendf(nil, `<heading>%.2f</heading>`, heading),
 		},
 	}, nil
 }
