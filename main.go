@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -46,9 +47,14 @@ func innerMain(args []string) error {
 	return nil
 }
 
-// Returns date, time, latlong, elevation.
-func getCSVIndices(header []string) (int, int, int, int) {
-	return 0, 1, 13, 16
+// Returns date, time, latlong, elevation, heading, speed
+func getCSVIndices(header []string) (int, int, int, int, int, int) {
+	return slices.Index(header, "Date"),
+		slices.Index(header, "Time"),
+		slices.Index(header, "GPS"),
+		slices.Index(header, "Alt(m)"),
+		slices.Index(header, "Hdg(°)"),
+		slices.Index(header, "GSpd(kmh)")
 }
 
 func csvToGPX(csvReader *csv.Reader) (*gpx.GPX, error) {
@@ -61,7 +67,7 @@ func csvToGPX(csvReader *csv.Reader) (*gpx.GPX, error) {
 	var refElevSet bool
 	var pastAbsElev bool // we started acquiring relative elevation data
 
-	iDate, iTime, iLatLong, iElev := getCSVIndices(header)
+	iDate, iTime, iLatLong, iElev, iHeading, iSpeed := getCSVIndices(header)
 	var points []*gpx.WptType
 	for {
 		record, err := csvReader.Read()
@@ -84,12 +90,16 @@ func csvToGPX(csvReader *csv.Reader) (*gpx.GPX, error) {
 			continue
 		}
 
-		errs := make([]error, 0, 3)
+		errs := make([]error, 0, 5)
 		lat, err := strconv.ParseFloat(latStr, 64)
 		errs = append(errs, err)
 		long, err := strconv.ParseFloat(longStr, 64)
 		errs = append(errs, err)
 		elev, err := strconv.ParseFloat(record[iElev], 64)
+		errs = append(errs, err)
+		speed, err := strconv.ParseFloat(record[iSpeed], 64)
+		errs = append(errs, err)
+		heading, err := strconv.ParseFloat(record[iHeading], 64)
 		errs = append(errs, err)
 
 		if refElevSet && !pastAbsElev {
@@ -111,10 +121,14 @@ func csvToGPX(csvReader *csv.Reader) (*gpx.GPX, error) {
 		}
 
 		points = append(points, &gpx.WptType{
-			Lat:  lat,
-			Lon:  long,
-			Ele:  elev + refElev,
-			Time: datetime,
+			Lat:   lat,
+			Lon:   long,
+			Ele:   elev + refElev,
+			Time:  datetime,
+			Speed: speed,
+			Extensions: &gpx.ExtensionsType{
+				XML: []byte(fmt.Sprintf(`<heading>%.2f</heading>`, heading)),
+			},
 		})
 	}
 
