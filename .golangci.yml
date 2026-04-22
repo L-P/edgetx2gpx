@@ -22,7 +22,7 @@ linters:
         text: "G104: Errors unhandled"
 
   disable:
-    - "forbodigo"
+    - "forbidigo"
     - "cyclop" # trips too easily on validation-heavy funcs
     - "depguard"
     - "err113" # not designing a lib

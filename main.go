@@ -37,7 +37,7 @@ func innerMain(args []string) error {
 		return fmt.Errorf("unable to convert to GPX: %w", err)
 	}
 
-	os.Stdout.WriteString(xml.Header)
+	os.Stdout.WriteString(xml.Header) //nolint:errcheck
 	if err := gpx.WriteIndent(os.Stdout, "", "  "); err != nil {
 		return fmt.Errorf("unable to output GPX: %w", err)
 	}
@@ -47,7 +47,7 @@ func innerMain(args []string) error {
 	return nil
 }
 
-// Returns date, time, latlong, elevation, heading, speed
+// Returns date, time, latlong, elevation, heading, speed.
 func getCSVIndices(header []string) (int, int, int, int, int, int) {
 	return slices.Index(header, "Date"),
 		slices.Index(header, "Time"),
@@ -127,7 +127,7 @@ func csvToGPX(csvReader *csv.Reader) (*gpx.GPX, error) {
 			Time:  datetime,
 			Speed: speed,
 			Extensions: &gpx.ExtensionsType{
-				XML: []byte(fmt.Sprintf(`<heading>%.2f</heading>`, heading)),
+				XML: fmt.Appendf(nil, `<heading>%.2f</heading>`, heading),
 			},
 		})
 	}
